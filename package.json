@@ -1,0 +1,42 @@
+{
+  "name": "lendloop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LendLoop — Neighborhood tool-lending board with Next.js App Router, Clerk, Convex, and n8n automation",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "convex:dev": "convex dev",
+    "convex:codegen": "convex codegen",
+    "n8n:up": "docker compose up -d",
+    "n8n:down": "docker compose down"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.10.13",
+    "@phosphor-icons/react": "^2.1.7",
+    "convex": "^1.51.1",
+    "geist": "^1.9.2",
+    "motion": "^12.6.0",
+    "next": "^16.5.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "convex-test": "^0.0.76",
+    "eslint": "^9.24.0",
+    "eslint-config-next": "^16.5.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vitest": "^4.1.12"
+  }
+}

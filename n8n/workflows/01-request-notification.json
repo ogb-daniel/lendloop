@@ -1,0 +1,335 @@
+{
+  "id": "lendloop-request-notification",
+  "name": "LendLoop - 01 Request Notification",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-event",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "node-webhook-trigger",
+      "name": "Receive Convex Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "lendloop-request-event"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = process.env.LENDLOOP_WEBHOOK_SECRET;\nif (!secret || secret.length < 16) {\n  throw new Error('LENDLOOP_WEBHOOK_SECRET is not configured in n8n environment');\n}\n\nconst item = $input.first();\nconst rawHeaders = item.json.headers || {};\nconst headers = {};\nfor (const [k, v] of Object.entries(rawHeaders)) {\n  headers[k.toLowerCase()] = String(v);\n}\n\nconst timestamp = (headers['x-lendloop-timestamp'] || '').trim();\nconst signature = (headers['x-lendloop-signature'] || '').trim();\nconst idempotencyKey = (headers['x-lendloop-idempotency-key'] || '').trim();\n\n// Enforce +/- 300s replay window\nif (!/^\\d{9,12}$/.test(timestamp)) {\n  return [{ json: { authorized: false, reason: 'Invalid timestamp header' } }];\n}\nconst skew = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));\nif (skew > 300) {\n  return [{ json: { authorized: false, reason: 'Timestamp outside replay window' } }];\n}\n\n// Recover exact raw body bytes so JSON key order/whitespace cannot break HMAC\nlet rawBody = '';\nif (item.binary && item.binary.data && item.binary.data.data) {\n  rawBody = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\n} else if (typeof item.json.rawBody === 'string') {\n  rawBody = item.json.rawBody;\n} else if (typeof item.json.body === 'string') {\n  rawBody = item.json.body;\n} else {\n  rawBody = JSON.stringify(item.json.body || {});\n}\n\nconst expectedHex = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.${rawBody}`)\n  .digest('hex');\nconst expectedHeader = `sha256=${expectedHex}`;\n\nlet valid = false;\ntry {\n  const a = Buffer.from(signature, 'utf8');\n  const b = Buffer.from(expectedHeader, 'utf8');\n  if (a.length === b.length) {\n    valid = crypto.timingSafeEqual(a, b);\n  }\n} catch {\n  valid = false;\n}\n\nif (!valid) {\n  return [{ json: { authorized: false, reason: 'HMAC signature verification failed' } }];\n}\n\nlet payload;\ntry {\n  payload = JSON.parse(rawBody);\n} catch {\n  return [{ json: { authorized: false, reason: 'Malformed JSON payload' } }];\n}\n\nreturn [\n  {\n    json: {\n      authorized: true,\n      idempotencyKey: idempotencyKey || payload.eventId,\n      payload,\n    },\n  },\n];"
+      },
+      "id": "node-verify-hmac",
+      "name": "Verify HMAC Signature & Replay Window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-authorized",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-if-authorized",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "node-respond-401",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [940, 480]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ALLOWED_EVENTS = new Set([\n  'loan.requested',\n  'loan.approved',\n  'loan.declined',\n  'loan.returned',\n]);\n\nconst { payload, idempotencyKey } = $input.first().json;\nif (!payload || !ALLOWED_EVENTS.has(payload.eventType)) {\n  throw new Error('Unsupported or missing LendLoop eventType');\n}\n\n// Strict data minimization: consume only the minimal fields required for notification copy\nconst toolName = String(payload.toolName || 'Tool').slice(0, 80);\nconst startDate = String(payload.startDate || '');\nconst endDate = String(payload.endDate || '');\nconst recipientName = String(payload.recipient?.displayName || 'Neighbor').slice(0, 40);\nconst counterparty = String(payload.counterpartyFirstName || 'A neighbor').slice(0, 40);\n\nconst templates = {\n  'loan.requested': {\n    subject: `New borrow request for ${toolName}`,\n    message: `Hi ${recipientName}, ${counterparty} requested to borrow \"${toolName}\" from ${startDate} to ${endDate}. Open LendLoop to approve or decline.`,\n  },\n  'loan.approved': {\n    subject: `Borrow request approved: ${toolName}`,\n    message: `Hi ${recipientName}, ${counterparty} approved your request for \"${toolName}\" (${startDate} to ${endDate}).`,\n  },\n  'loan.declined': {\n    subject: `Update on your request for ${toolName}`,\n    message: `Hi ${recipientName}, ${counterparty} could not approve your borrow request for \"${toolName}\" (${startDate} to ${endDate}).`,\n  },\n  'loan.returned': {\n    subject: `Return confirmed: ${toolName}`,\n    message: `Hi ${recipientName}, ${counterparty} marked \"${toolName}\" as returned. Thanks for sharing with the neighborhood!`,\n  },\n};\n\nconst copy = templates[payload.eventType];\nconst webhookTarget = (process.env.NOTIFICATION_WEBHOOK_URL || '').trim();\n\nreturn [\n  {\n    json: {\n      idempotencyKey,\n      loanId: String(payload.loanId || ''),\n      eventType: payload.eventType,\n      subject: copy.subject,\n      message: copy.message,\n      recipientDisplayName: recipientName,\n      hasExternalChannel: webhookTarget.length > 0,\n      channel: webhookTarget.length > 0 ? 'webhook' : 'n8n_mock_log',\n    },\n  },\n];"
+      },
+      "id": "node-compose-notification",
+      "name": "Compose Minimal Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-ext-channel",
+              "leftValue": "={{ $json.hasExternalChannel }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-if-external-channel",
+      "name": "External Channel Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1180, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NOTIFICATION_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `[LendLoop] ${$json.subject} - ${$json.message}`, eventType: $json.eventType, idempotencyKey: $json.idempotencyKey }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node-send-external",
+      "name": "Send Notification Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconsole.log(JSON.stringify({\n  service: 'lendloop-n8n',\n  workflow: 'request-notification',\n  mode: 'mock_notification',\n  eventType: item.eventType,\n  idempotencyKey: item.idempotencyKey,\n  recipient: item.recipientDisplayName,\n  subject: item.subject,\n  message: item.message,\n  dispatchedAt: new Date().toISOString(),\n}));\nreturn [{ json: item }];"
+      },
+      "id": "node-mock-log",
+      "name": "Log Mock Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 280]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = process.env.LENDLOOP_WEBHOOK_SECRET;\nconst convexSiteUrl = (process.env.CONVEX_SITE_URL || '').replace(/\\/$/, '');\nif (!secret || !convexSiteUrl) {\n  throw new Error('CONVEX_SITE_URL or LENDLOOP_WEBHOOK_SECRET missing');\n}\n\nconst base = $('Compose Minimal Notification').first().json;\nconst ackBody = JSON.stringify({\n  idempotencyKey: base.idempotencyKey,\n  loanId: base.loanId,\n  channel: base.channel,\n  executionId: String($execution.id || 'local'),\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst sig = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.${ackBody}`)\n  .digest('hex');\n\nreturn [\n  {\n    json: {\n      ackUrl: `${convexSiteUrl}/api/n8n/automation-ack`,\n      ackBody,\n      timestamp,\n      signature: `sha256=${sig}`,\n      idempotencyKey: base.idempotencyKey,\n    },\n  },\n];"
+      },
+      "id": "node-sign-ack",
+      "name": "Sign Delivery Ack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1660, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.ackUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            },
+            {
+              "name": "X-LendLoop-Idempotency-Key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.ackBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node-post-ack",
+      "name": "Write Delivery Ack to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1900, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, idempotencyKey: $('Sign Delivery Ack').first().json.idempotencyKey }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-200",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2140, 200]
+    }
+  ],
+  "connections": {
+    "Receive Convex Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC Signature & Replay Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC Signature & Replay Window": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Compose Minimal Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Minimal Notification": {
+      "main": [
+        [
+          {
+            "node": "External Channel Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "External Channel Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send Notification Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Notification Webhook": {
+      "main": [
+        [
+          {
+            "node": "Sign Delivery Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Mock Notification": {
+      "main": [
+        [
+          {
+            "node": "Sign Delivery Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Delivery Ack": {
+      "main": [
+        [
+          {
+            "node": "Write Delivery Ack to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Delivery Ack to Convex": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloop-error-handler",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}
