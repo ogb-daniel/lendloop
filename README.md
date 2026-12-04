@@ -74,6 +74,7 @@ lendloop/
 │   │   ├── 01-request-notification.json
 │   │   ├── 02-overdue-reminders.json
 │   │   └── 03-error-handler.json
+│   ├── .env.example             # Template for Docker Compose n8n (copied to .env)
 │   └── import-workflows.sh      # One-command workflow import into local Docker n8n
 ├── src/
 │   ├── proxy.ts                 # Clerk route protection + CSP & security headers (Next.js 16)
@@ -84,7 +85,7 @@ lendloop/
 │   ├── convex-backend.test.ts   # End-to-end Convex RBAC, data minimization, HMAC & retry tests
 │   └── hmac-and-workflows.test.ts  # Crypto unit tests + static security audit of exported n8n JSONs
 ├── docker-compose.yml           # Self-hosted n8n bound strictly to 127.0.0.1:5678
-├── .env.example                 # Template for Next.js, Convex, and n8n environment variables
+├── .env.example                 # Template for Next.js + Clerk + Convex (copied to .env.local)
 └── next.config.ts               # Security headers & Cache-Control: no-store on /board
 ```
 
@@ -125,74 +126,121 @@ npm run lint
 
 ### 3. Configure Environment Variables
 
-Copy `.env.example` to `.env.local` (for Next.js) and `n8n/.env.example` to `.env` (for Docker Compose n8n):
+Copy the two separate templates so Next.js and Docker Compose stay isolated:
 
 ```bash
-cp .env.example .env.local
-cp n8n/.env.example .env
+cp .env.example .env.local      # Next.js + Clerk + Convex ONLY
+cp n8n/.env.example .env        # Docker Compose n8n ONLY
 ```
 
-> Keeping `CONVEX_SITE_URL` strictly inside `.env` (for Docker n8n) and `NEXT_PUBLIC_CONVEX_SITE_URL` strictly inside `.env.local` lets `npx convex dev` auto-update `.env.local` cleanly without duplicate-key warnings.
+> **Important:** Do **not** put Docker's `CONVEX_SITE_URL` inside `.env.local`. Convex CLI looks for a single `*CONVEX_SITE_URL` key when auto-updating `.env.local` — having both `NEXT_PUBLIC_CONVEX_SITE_URL` and `CONVEX_SITE_URL` in `.env.local` causes `npx convex dev` to skip updating `.env.local`.
 
-Generate a strong shared HMAC secret and n8n encryption key:
+Generate two strong 32-byte secrets:
 
 ```bash
-openssl rand -hex 32   # Use for N8N_WEBHOOK_SIGNING_SECRET and LENDLOOP_WEBHOOK_SECRET
-openssl rand -hex 32   # Use for N8N_ENCRYPTION_KEY
+openssl rand -hex 32   # Shared HMAC secret (use for BOTH Convex N8N_WEBHOOK_SIGNING_SECRET and .env LENDLOOP_WEBHOOK_SECRET)
+openssl rand -hex 32   # n8n encryption key (use for .env N8N_ENCRYPTION_KEY)
 ```
+
+Fill in:
+- **`.env.local`**: Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Leave `NEXT_PUBLIC_CONVEX_URL` / `NEXT_PUBLIC_CONVEX_SITE_URL` for `npx convex dev` to populate automatically in Step 4.
+- **`.env`** (for Docker n8n):
+  - Set `N8N_ENCRYPTION_KEY` and `LENDLOOP_WEBHOOK_SECRET`.
+  - Set `CONVEX_SITE_URL` **before** starting Docker (do not leave the placeholder `https://your-deployment.convex.site`):
+    - **Local Convex (`npx convex dev` without cloud login):** `CONVEX_SITE_URL=http://host.docker.internal:3211`
+    - **Convex Cloud (`npx convex login`):** `CONVEX_SITE_URL=https://<your-deployment>.convex.site`
 
 ### 4. Start Convex & Set Backend Secrets
+
+In **Terminal 1**, start Convex:
 
 ```bash
 npx convex dev
 ```
 
-*(Works either with a Convex Cloud account via `npx convex login` or locally on ports `3210`/`3211` without an account.)*
+*(Works either locally on ports `3210`/`3211` without a Convex account, or against Convex Cloud after `npx convex login`. Verify that `.env.local` now contains your real `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL`.)*
 
-On first push, Convex will prompt until `CLERK_JWT_ISSUER_DOMAIN` is set on the deployment. Keep `npx convex dev` running in Terminal 1, and in Terminal 2 set the backend environment variables:
+On first push, Convex will pause until `CLERK_JWT_ISSUER_DOMAIN` is set on the deployment. Keep `npx convex dev` running in Terminal 1, and in **Terminal 2** set all three Convex backend variables (Convex functions do **not** read `.env` or `.env.local`):
 
 ```bash
 npx convex env set CLERK_JWT_ISSUER_DOMAIN "https://<your-instance>.clerk.accounts.dev"
-npx convex env set N8N_WEBHOOK_SIGNING_SECRET "<your-64-char-hex-secret>"
+npx convex env set N8N_WEBHOOK_SIGNING_SECRET "<exact value of LENDLOOP_WEBHOOK_SECRET from .env>"
 npx convex env set N8N_REQUEST_WEBHOOK_URL "http://127.0.0.1:5678/webhook/lendloop-request-event"
 ```
 
-> **Local vs. Cloud Convex webhook note:**
-> - **Local Convex (`http://127.0.0.1:3210`):** Convex runs directly on your machine, so `N8N_REQUEST_WEBHOOK_URL` can point straight to `http://127.0.0.1:5678/webhook/lendloop-request-event`, and Docker n8n's `CONVEX_SITE_URL` in `.env` can point to `http://host.docker.internal:3211`.
-> - **Convex Cloud (`*.convex.cloud`):** Convex executes actions in the cloud and cannot reach `127.0.0.1`, so expose port `5678` via a tunnel (e.g. `ngrok http 127.0.0.1:5678`) for `N8N_REQUEST_WEBHOOK_URL`, and set `CONVEX_SITE_URL=https://<your-deployment>.convex.site` in `.env`.
+Verify with `npx convex env list` and confirm Terminal 1 prints **`Convex functions ready`**.
 
-*(Optional)* Seed sample neighborhood tools plus one overdue loan for testing Workflow 2:
+> **Local vs. Cloud Convex webhook URLs:**
+> - **Local Convex (`http://127.0.0.1:3210`):** Convex runs on your machine, so `N8N_REQUEST_WEBHOOK_URL` points directly to `http://127.0.0.1:5678/webhook/lendloop-request-event` (note: `/webhook/...` production path, not `/webhook-test/...`).
+> - **Convex Cloud (`*.convex.cloud`):** Convex executes actions in the cloud and cannot reach `127.0.0.1`, so expose port `5678` via a tunnel (e.g., `ngrok http 127.0.0.1:5678`) for `N8N_REQUEST_WEBHOOK_URL`.
+
+*(Optional)* Seed 6 sample neighborhood tools plus 1 overdue loan (for testing Workflow 2):
 
 ```bash
 npx convex run seed:seedNeighborhoodDemo
 ```
 
+> **Note on seeded users:** `seedNeighborhoodDemo` inserts sample neighbor listings (`Maya Lin`, `Devon Patel`) into **Convex only** — it does **not** create login accounts in Clerk. To sign in during testing, click **Sign up** in Clerk with your own email, or use Clerk's dev test-email pattern (`you+lender+clerk_test@example.com` and `you+borrower+clerk_test@example.com` both accept verification code `424242` on Clerk dev instances).
+
 ### 5. Start Self-Hosted n8n & Import Workflows
 
-Ensure `.env` contains `N8N_ENCRYPTION_KEY`, `CONVEX_SITE_URL` (`https://<your-deployment>.convex.site`), and `LENDLOOP_WEBHOOK_SECRET` (identical to Convex's `N8N_WEBHOOK_SIGNING_SECRET`), then run:
+Confirm `.env` has your real `N8N_ENCRYPTION_KEY`, `LENDLOOP_WEBHOOK_SECRET`, and `CONVEX_SITE_URL`, then start n8n:
 
 ```bash
 docker compose up -d
 ```
 
-1. Open `http://127.0.0.1:5678` and complete the local n8n owner setup first (so n8n creates your personal project workspace).
-2. Import all three workflows (then refresh the n8n browser tab):
+1. Open `http://127.0.0.1:5678` and **complete the initial n8n owner setup first** (importing via CLI before owner setup can leave workflows unattached to your personal project).
+2. Import all three workflows (runs as container user `node`), then **refresh** `http://127.0.0.1:5678`:
    ```bash
    ./n8n/import-workflows.sh
    ```
-   *(Alternatively, import each JSON file from `n8n/workflows/` directly in the n8n UI via **Create Workflow → `⋮` menu → Import from File...**.)*
-3. Activate the two primary workflows (leave `03 Centralized Error Handler` **inactive** — in n8n, workflows starting with `Error Trigger` cannot be toggled active and are invoked automatically whenever an active workflow referencing them in **Settings → Error Workflow** fails):
+   *(Alternatively, import each JSON from `n8n/workflows/` directly in the n8n UI via **Create Workflow → `⋮` menu → Import from File...**.)*
+3. Activate **only** the two primary workflows:
    - Toggle **Active**: `LendLoop - 01 Request Notification`
    - Toggle **Active**: `LendLoop - 02 Daily Overdue Reminders`
-   - Leave **Inactive** (referenced automatically): `LendLoop - 03 Centralized Error Handler`
+   - Leave **Inactive**: `LendLoop - 03 Centralized Error Handler` *(In n8n, workflows starting with an `Error Trigger` node cannot be toggled Active — n8n runs them automatically whenever an active workflow referencing them under **Settings → Error Workflow** fails.)*
+
+> **If you edit `.env` later**, recreate the n8n container so it reloads the updated variables:
+> ```bash
+> docker compose up -d --force-recreate
+> ```
 
 ### 6. Start Next.js
+
+Start Next.js **after** Step 4 has populated `NEXT_PUBLIC_CONVEX_URL` in `.env.local` (if `npm run dev` was already running earlier, restart it so the client bundle picks up the updated `.env.local`):
 
 ```bash
 npm run dev
 ```
 
-Visit `http://localhost:3000`.
+Visit **`http://localhost:3000`** (use `localhost`, matching `next dev -H localhost` and Clerk's session cookie origin; requests to `127.0.0.1:3000` redirect to `localhost:3000` automatically in dev).
+
+---
+
+## End-to-End Verification Checklist
+
+1. **Public page & data minimization (`/`)**: While signed out, verify available tools show **name and category only** (no owner names/emails/descriptions), and visiting `/board` redirects to `/sign-in`.
+2. **CRUD & borrow lifecycle (`/board`)**: Sign up two Clerk users (e.g. `+lender+clerk_test` and `+borrower+clerk_test`), list a tool as User A, request to borrow as User B, approve as User A, confirm overlapping requests are rejected, and mark returned.
+3. **n8n Workflow 1 (`01 Request Notification`)**: After creating/approving/returning a request, check **n8n → Executions** (green run, `Verify HMAC Signature` passed, mock notification logged, `Write Delivery Ack to Convex` returned `200`) and verify the **Automation activity** timeline on the loan card in LendLoop.
+4. **n8n Workflow 2 (`02 Daily Overdue Reminders`) & idempotency**: Click **Test workflow** in n8n on Workflow 2 → confirms the seeded overdue *Electric Pressure Washer* receives a reminder and writes status back to Convex. Click **Test workflow** a second time on the same day → returns `0` due loans (and replaying identical `idempotencyKey` returns `duplicate: true` without incrementing `reminderCount`).
+5. **RBAC & Admin**: Promote User A via Clerk `publicMetadata: { "role": "admin" }` or `npx convex run users:setRoleByClerkId '{"clerkUserId":"user_...","role":"admin"}'` → confirm the **Admin** tab unlocks all neighborhood loans, **Trusted Lender** badge toggling, removing any listing, and the n8n automation/error log.
+6. **HMAC rejection (`401 Unauthorized`)**:
+   ```bash
+   # Forged signature rejected by n8n Workflow 1 (expect 401)
+   curl -i -X POST http://127.0.0.1:5678/webhook/lendloop-request-event \
+     -H "Content-Type: application/json" \
+     -H "X-LendLoop-Timestamp: $(date +%s)" \
+     -H "X-LendLoop-Signature: sha256=0000000000000000000000000000000000000000000000000000000000000000" \
+     -d '{"eventType":"loan.requested"}'
+
+   # Unsigned request rejected by Convex HTTP endpoint (expect 401)
+   curl -i http://127.0.0.1:3211/api/n8n/overdue-loans
+   ```
+7. **Troubleshooting quick checks**:
+   - *Public catalog stuck on loading shimmer:* confirm `npx convex dev` shows `Convex functions ready`, `.env.local` has the real `NEXT_PUBLIC_CONVEX_URL`, and restart `npm run dev`.
+   - *No executions in n8n after borrow request:* inspect `npx convex data automationEvents` to see the exact HTTP status or configuration error, confirm `N8N_REQUEST_WEBHOOK_URL` is set in `npx convex env list`, and verify Workflow 1 is toggled **Active**.
+   - *Write-back returns 404 / "could not be found":* confirm `CONVEX_SITE_URL` in `.env` is your real Convex HTTP URL (not `your-deployment.convex.site`) and run `docker compose up -d --force-recreate`.
 
 ---
 
@@ -208,7 +256,7 @@ Visit `http://localhost:3000`.
 | `N8N_WEBHOOK_SIGNING_SECRET` | Convex Env | Shared secret (≥ 16 chars, recommended 32-byte hex) for bidirectional HMAC-SHA256 |
 | `N8N_REQUEST_WEBHOOK_URL` | Convex Env | Target n8n Webhook URL for Workflow 1 (`POST /webhook/lendloop-request-event`) |
 | `N8N_ENCRYPTION_KEY` | `.env` (Docker) | Encrypts n8n stored credentials at rest inside SQLite/Postgres |
-| `CONVEX_SITE_URL` | `.env` (Docker) | Base URL for Convex HTTP Actions (`https://<deployment>.convex.site`) |
+| `CONVEX_SITE_URL` | `.env` (Docker) | Base URL for Convex HTTP Actions (`http://host.docker.internal:3211` for local Convex, or `https://<deployment>.convex.site` for Convex Cloud) |
 | `LENDLOOP_WEBHOOK_SECRET` | `.env` (Docker) | Same shared HMAC secret configured on Convex |
 | `NOTIFICATION_WEBHOOK_URL` | `.env` (Docker, optional) | Optional Slack/Discord/webhook receiver; if blank, n8n logs structured mock notifications |
 | `ERROR_ALERT_WEBHOOK_URL` | `.env` (Docker, optional) | Optional ops alerting webhook for Workflow 3 |
