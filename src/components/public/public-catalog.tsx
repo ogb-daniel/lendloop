@@ -3,28 +3,48 @@
 import { api } from "@convex/_generated/api";
 import { LockSimple, Toolbox } from "@phosphor-icons/react";
 import { useQuery } from "convex/react";
+import { useEffect, useState } from "react";
 import { CategoryBadge } from "@/components/ui/badges";
 import { getConvexUrl } from "@/lib/env";
 import type { ToolCategory } from "@/lib/format";
 
-function PublicCatalogLive() {
+function PublicCatalogLive({ convexUrl }: { convexUrl: string }) {
   const tools = useQuery(api.tools.listPublicAvailable);
+  const [slowConnection, setSlowConnection] = useState(false);
+
+  useEffect(() => {
+    if (tools !== undefined) return;
+    const timer = setTimeout(() => setSlowConnection(true), 5000);
+    return () => clearTimeout(timer);
+  }, [tools]);
 
   if (tools === undefined) {
     return (
-      <div
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        aria-label="Loading available tools"
-      >
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div
-            key={index}
-            className="rounded-xl border border-slate-200 bg-white p-5"
-          >
-            <div className="h-5 w-2/3 animate-pulse rounded bg-slate-200" />
-            <div className="mt-3 h-5 w-24 animate-pulse rounded-full bg-slate-100" />
-          </div>
-        ))}
+      <div className="space-y-4">
+        <div
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          aria-label="Loading available tools"
+        >
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div
+              key={index}
+              className="rounded-xl border border-slate-200 bg-white p-5"
+            >
+              <div className="h-5 w-2/3 animate-pulse rounded bg-slate-200" />
+              <div className="mt-3 h-5 w-24 animate-pulse rounded-full bg-slate-100" />
+            </div>
+          ))}
+        </div>
+        {slowConnection ? (
+          <p className="text-xs text-slate-600">
+            Still connecting to Convex at{" "}
+            <code className="font-mono">{convexUrl}</code>. Confirm{" "}
+            <code className="font-mono">npx convex dev</code> is running cleanly
+            with functions pushed, and restart{" "}
+            <code className="font-mono">npm run dev</code> if{" "}
+            <code className="font-mono">.env.local</code> was updated.
+          </p>
+        ) : null}
       </div>
     );
   }
@@ -91,7 +111,7 @@ export function PublicCatalog() {
       </div>
 
       {convexUrl ? (
-        <PublicCatalogLive />
+        <PublicCatalogLive convexUrl={convexUrl} />
       ) : (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <div className="flex items-start gap-3">

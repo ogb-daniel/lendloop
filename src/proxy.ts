@@ -6,6 +6,7 @@ function isProtectedPath(pathname: string): boolean {
 }
 
 function buildContentSecurityPolicy(): string {
+  const isDev = process.env.NODE_ENV !== "production";
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
   const convexSiteUrl = process.env.NEXT_PUBLIC_CONVEX_SITE_URL?.trim();
 
@@ -16,6 +17,14 @@ function buildContentSecurityPolicy(): string {
     "https://clerk-telemetry.com",
     "https://*.convex.cloud",
     "wss://*.convex.cloud",
+    ...(isDev
+      ? [
+          "http://127.0.0.1:*",
+          "ws://127.0.0.1:*",
+          "http://localhost:*",
+          "ws://localhost:*",
+        ]
+      : []),
   ];
 
   if (convexUrl) {
@@ -38,6 +47,17 @@ function buildContentSecurityPolicy(): string {
 
   // TODO(security): Replace 'unsafe-inline' with per-request CSP nonces via Clerk's
   // strict CSP nonce mode once deployed on a custom production domain with TLS termination.
+  // Note: 'unsafe-eval' is enabled strictly in local development for Next.js/Turbopack
+  // Fast Refresh hydration and is never emitted in production builds.
+  const scriptSrc = [
+    "'self'",
+    "'unsafe-inline'",
+    ...(isDev ? ["'unsafe-eval'"] : []),
+    "https://*.clerk.accounts.dev",
+    "https://*.clerk.com",
+    "https://challenges.cloudflare.com",
+  ].join(" ");
+
   const directives = [
     "default-src 'self'",
     "base-uri 'self'",
@@ -47,7 +67,7 @@ function buildContentSecurityPolicy(): string {
     "img-src 'self' data: blob: https://img.clerk.com https://images.clerk.dev",
     "font-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://*.clerk.com https://challenges.cloudflare.com",
+    `script-src ${scriptSrc}`,
     "worker-src 'self' blob:",
     "frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://challenges.cloudflare.com",
     `connect-src ${Array.from(new Set(connectOrigins)).join(" ")}`,
