@@ -141,6 +141,8 @@ describe("Exported n8n workflow JSON integrity and security checks", () => {
       expect(raw).not.toMatch(/sk_(live|test)_[A-Za-z0-9]{10,}/);
       expect(raw).not.toMatch(/pk_(live|test)_[A-Za-z0-9]{10,}/);
       expect(raw).not.toMatch(/[a-f0-9]{48,}/i);
+      // n8n Code nodes sandbox process.env; always use $env instead
+      expect(raw).not.toContain("process.env.");
     }
   });
 
