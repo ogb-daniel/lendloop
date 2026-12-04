@@ -9,13 +9,12 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "edge-runtime",
     projects: [
       {
         extends: true,
         test: {
           name: "convex",
-          include: ["convex/**/*.test.ts"],
+          include: ["tests/convex-backend.test.ts"],
           environment: "edge-runtime",
         },
       },
@@ -23,7 +22,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          include: ["tests/**/*.test.ts"],
+          include: ["tests/hmac-and-workflows.test.ts"],
           environment: "node",
         },
       },

@@ -63,7 +63,6 @@ lendloop/
 │   ├── n8n.ts                   # Outbound signed dispatcher with retries + idempotent write-backs
 │   ├── http.ts                  # HMAC-verified HTTP routes (/api/n8n/*) + /api/health
 │   ├── seed.ts                  # CLI-only internalMutation for realistic local demo data
-│   ├── lendloop.test.ts         # End-to-end Convex RBAC, data minimization, HMAC & retry tests
 │   └── lib/
 │       ├── auth.ts              # Fail-closed requireIdentity / requireAdmin / ownership guards
 │       ├── hmac.ts              # Web Crypto HMAC-SHA256 signing & constant-time verification
@@ -82,6 +81,7 @@ lendloop/
 │   ├── components/              # Public catalog, Lending Board, Admin panel, accessible modals
 │   └── lib/                     # Env checks and formatting utilities
 ├── tests/
+│   ├── convex-backend.test.ts   # End-to-end Convex RBAC, data minimization, HMAC & retry tests
 │   └── hmac-and-workflows.test.ts  # Crypto unit tests + static security audit of exported n8n JSONs
 ├── docker-compose.yml           # Self-hosted n8n bound strictly to 127.0.0.1:5678
 ├── .env.example                 # Template for Next.js, Convex, and n8n environment variables
@@ -125,12 +125,14 @@ npm run lint
 
 ### 3. Configure Environment Variables
 
-Copy `.env.example` to `.env.local` (for Next.js) and `.env` (for Docker Compose n8n):
+Copy `.env.example` to `.env.local` (for Next.js) and `n8n/.env.example` to `.env` (for Docker Compose n8n):
 
 ```bash
 cp .env.example .env.local
-cp .env.example .env
+cp n8n/.env.example .env
 ```
+
+> Keeping `CONVEX_SITE_URL` strictly inside `.env` (for Docker n8n) and `NEXT_PUBLIC_CONVEX_SITE_URL` strictly inside `.env.local` lets `npx convex dev` auto-update `.env.local` cleanly without duplicate-key warnings.
 
 Generate a strong shared HMAC secret and n8n encryption key:
 
@@ -145,15 +147,19 @@ openssl rand -hex 32   # Use for N8N_ENCRYPTION_KEY
 npx convex dev
 ```
 
-In a second terminal, configure the Convex deployment secrets (Convex functions read deployment env vars, not `.env.local`):
+*(Works either with a Convex Cloud account via `npx convex login` or locally on ports `3210`/`3211` without an account.)*
+
+On first push, Convex will prompt until `CLERK_JWT_ISSUER_DOMAIN` is set on the deployment. Keep `npx convex dev` running in Terminal 1, and in Terminal 2 set the backend environment variables:
 
 ```bash
 npx convex env set CLERK_JWT_ISSUER_DOMAIN "https://<your-instance>.clerk.accounts.dev"
 npx convex env set N8N_WEBHOOK_SIGNING_SECRET "<your-64-char-hex-secret>"
-npx convex env set N8N_REQUEST_WEBHOOK_URL "https://<your-n8n-tunnel-or-host>/webhook/lendloop-request-event"
+npx convex env set N8N_REQUEST_WEBHOOK_URL "http://127.0.0.1:5678/webhook/lendloop-request-event"
 ```
 
-> **Local webhook note:** Because Convex Cloud executes actions from Convex's infrastructure, Convex cannot directly reach `http://127.0.0.1:5678`. For live end-to-end Convex → local n8n testing, expose port `5678` through a temporary tunnel (e.g. `ngrok http 127.0.0.1:5678` or `cloudflared tunnel --url http://127.0.0.1:5678`) and use that HTTPS URL in `N8N_REQUEST_WEBHOOK_URL`. Inbound n8n → Convex calls (`GET /api/n8n/overdue-loans`, `POST /api/n8n/reminder-status`, etc.) work directly from local Docker without a tunnel because Convex's `.convex.site` URL is already HTTPS.
+> **Local vs. Cloud Convex webhook note:**
+> - **Local Convex (`http://127.0.0.1:3210`):** Convex runs directly on your machine, so `N8N_REQUEST_WEBHOOK_URL` can point straight to `http://127.0.0.1:5678/webhook/lendloop-request-event`, and Docker n8n's `CONVEX_SITE_URL` in `.env` can point to `http://host.docker.internal:3211`.
+> - **Convex Cloud (`*.convex.cloud`):** Convex executes actions in the cloud and cannot reach `127.0.0.1`, so expose port `5678` via a tunnel (e.g. `ngrok http 127.0.0.1:5678`) for `N8N_REQUEST_WEBHOOK_URL`, and set `CONVEX_SITE_URL=https://<your-deployment>.convex.site` in `.env`.
 
 *(Optional)* Seed sample neighborhood tools plus one overdue loan for testing Workflow 2:
 

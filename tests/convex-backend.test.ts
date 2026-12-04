@@ -1,17 +1,24 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api } from "../convex/_generated/api";
 import {
   signGetRequest,
   signPayload,
   verifyWebhookPayloadSignature,
-} from "./lib/hmac";
-import { addDaysIso } from "./testHelpers";
-import schema from "./schema";
+} from "../convex/lib/hmac";
+import schema from "../convex/schema";
 
-const modules = import.meta.glob("./**/*.*s");
+const modules = import.meta.glob("../convex/**/*.*s");
 
 const TEST_WEBHOOK_SECRET = "lendloop_test_signing_secret_32_bytes_minimum_hex";
+
+function addDaysIso(offsetDays: number): string {
+  const target = new Date(Date.now() + offsetDays * 86_400_000);
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(target.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 function asNeighbor(
   t: ReturnType<typeof convexTest>,
@@ -262,9 +269,13 @@ describe("LendLoop Convex Backend — RBAC, Data Minimization & n8n Integration"
     vi.useFakeTimers();
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
-      // Second borrow request simulates permanent failure (3 x 500)
+      .mockResolvedValueOnce(
+        new Response("Service Unavailable", { status: 503 })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 })
+      )
+      // Second borrow request simulates permanent failure (3 x 502)
       .mockResolvedValue(new Response("Bad Gateway", { status: 502 }));
     vi.stubGlobal("fetch", fetchMock);
 

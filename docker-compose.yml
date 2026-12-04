@@ -7,6 +7,9 @@ services:
     ports:
       # Bound strictly to loopback (127.0.0.1) for local development security
       - "127.0.0.1:5678:5678"
+    extra_hosts:
+      # Allows n8n inside Docker on Linux to reach local `npx convex dev` (port 3211)
+      - "host.docker.internal:host-gateway"
     environment:
       - N8N_HOST=127.0.0.1
       - N8N_PORT=5678
