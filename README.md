@@ -173,13 +173,18 @@ Ensure `.env` contains `N8N_ENCRYPTION_KEY`, `CONVEX_SITE_URL` (`https://<your-d
 
 ```bash
 docker compose up -d
-./n8n/import-workflows.sh
 ```
 
-Open `http://127.0.0.1:5678`, complete the local n8n owner setup, and activate all three workflows:
-1. `LendLoop - 03 Centralized Error Handler`
-2. `LendLoop - 01 Request Notification`
-3. `LendLoop - 02 Daily Overdue Reminders`
+1. Open `http://127.0.0.1:5678` and complete the local n8n owner setup first (so n8n creates your personal project workspace).
+2. Import all three workflows (then refresh the n8n browser tab):
+   ```bash
+   ./n8n/import-workflows.sh
+   ```
+   *(Alternatively, import each JSON file from `n8n/workflows/` directly in the n8n UI via **Create Workflow → `⋮` menu → Import from File...**.)*
+3. Activate all three workflows:
+   1. `LendLoop - 03 Centralized Error Handler`
+   2. `LendLoop - 01 Request Notification`
+   3. `LendLoop - 02 Daily Overdue Reminders`
 
 ### 6. Start Next.js
 
