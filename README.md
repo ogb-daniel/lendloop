@@ -192,7 +192,7 @@ docker compose up -d
 npm run dev
 ```
 
-Visit `http://127.0.0.1:3000`.
+Visit `http://localhost:3000`.
 
 ---
 
@@ -245,7 +245,7 @@ Visit `http://127.0.0.1:3000`.
 - **Security headers**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` locking down unused sensors, strict `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`), and `Cache-Control: no-store` on `/board`.
 - **Self-hosted typography**: `Geist` and `Geist Mono` are bundled locally via the `geist` npm package (`font-src 'self'`), avoiding runtime third-party font fetches.
 - **Rate limiting**: Convex enforces sliding/fixed-window rate limits on tool creation, borrow requests, and every `/api/n8n/*` HTTP endpoint.
-- **Loopback binding**: Local dev (`next dev -H 127.0.0.1`) and Docker n8n (`127.0.0.1:5678:5678`) bind strictly to loopback.
+- **Loopback binding**: Local dev (`next dev -H localhost`) and Docker n8n (`127.0.0.1:5678:5678`) bind strictly to loopback.
 
 ---
 

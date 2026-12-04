@@ -1,7 +1,9 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 
-const isProtectedRoute = createRouteMatcher(["/board(.*)"]);
+function isProtectedPath(pathname: string): boolean {
+  return pathname === "/board" || pathname.startsWith("/board/");
+}
 
 function buildContentSecurityPolicy(): string {
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
@@ -74,7 +76,7 @@ const hasClerkKeys = Boolean(
 );
 
 const clerkHandler = clerkMiddleware(async (auth, request) => {
-  if (isProtectedRoute(request)) {
+  if (isProtectedPath(request.nextUrl.pathname)) {
     await auth.protect();
   }
   const response = NextResponse.next();
@@ -82,15 +84,28 @@ const clerkHandler = clerkMiddleware(async (auth, request) => {
 });
 
 export default function proxy(request: NextRequest, event: never) {
+  // Canonicalize 127.0.0.1 -> localhost in local dev so Clerk's internal
+  // x-middleware-rewrite header matches Next.js's bound hostname (`-H localhost`)
+  // and never triggers a self-proxy loop or split-cookie auth state.
+  if (
+    process.env.NODE_ENV !== "production" &&
+    request.nextUrl.hostname === "127.0.0.1"
+  ) {
+    const canonical = request.nextUrl.clone();
+    canonical.hostname = "localhost";
+    return applySecurityHeaders(NextResponse.redirect(canonical));
+  }
+
   if (!hasClerkKeys) {
     // Allow public routes to load cleanly when running a fresh clone before setting Clerk keys,
     // while failing closed on protected routes by redirecting to /sign-in setup guidance.
-    if (isProtectedRoute(request)) {
+    if (isProtectedPath(request.nextUrl.pathname)) {
       const signInUrl = new URL("/sign-in", request.url);
       return applySecurityHeaders(NextResponse.redirect(signInUrl));
     }
     return applySecurityHeaders(NextResponse.next());
   }
+
   return clerkHandler(request, event);
 }
 

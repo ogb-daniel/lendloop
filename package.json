@@ -4,9 +4,9 @@
   "private": true,
   "description": "LendLoop — Neighborhood tool-lending board with Next.js App Router, Clerk, Convex, and n8n automation",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "dev": "next dev -H localhost -p 3000",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3000",
+    "start": "next start -H localhost -p 3000",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
