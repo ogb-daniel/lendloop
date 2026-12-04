@@ -181,10 +181,10 @@ docker compose up -d
    ./n8n/import-workflows.sh
    ```
    *(Alternatively, import each JSON file from `n8n/workflows/` directly in the n8n UI via **Create Workflow → `⋮` menu → Import from File...**.)*
-3. Activate all three workflows:
-   1. `LendLoop - 03 Centralized Error Handler`
-   2. `LendLoop - 01 Request Notification`
-   3. `LendLoop - 02 Daily Overdue Reminders`
+3. Activate the two primary workflows (leave `03 Centralized Error Handler` **inactive** — in n8n, workflows starting with `Error Trigger` cannot be toggled active and are invoked automatically whenever an active workflow referencing them in **Settings → Error Workflow** fails):
+   - Toggle **Active**: `LendLoop - 01 Request Notification`
+   - Toggle **Active**: `LendLoop - 02 Daily Overdue Reminders`
+   - Leave **Inactive** (referenced automatically): `LendLoop - 03 Centralized Error Handler`
 
 ### 6. Start Next.js
 
